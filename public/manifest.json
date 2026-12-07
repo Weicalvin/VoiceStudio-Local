@@ -1,0 +1,18 @@
+{
+  "name": "VoiceStudio Local",
+  "short_name": "VoiceStudio",
+  "description": "純本地端 AI 語音轉錄 (STT) 與語音合成 (TTS) 工作站",
+  "start_url": "./",
+  "display": "standalone",
+  "orientation": "portrait",
+  "background_color": "#090B10",
+  "theme_color": "#090B10",
+  "icons": [
+    {
+      "src": "./favicon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}

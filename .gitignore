@@ -1,0 +1,11 @@
+node_modules
+dist
+dist-ssr
+# Capacitor Android native project (initialized automatically via `npx cap add android` in CI)
+android/
+*.local
+.vite
+coverage
+.playwright-cli
+.DS_Store
+*.log
