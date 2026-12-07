@@ -1,0 +1,154 @@
+name: Build Android Debug APK
+
+on:
+  push:
+    branches:
+      - main
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build-apk:
+    name: Build Debug APK (Capacitor 6)
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js 20
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+          cache: 'npm'
+
+      - name: Set up Java 17 (Temurin)
+        uses: actions/setup-java@v4
+        with:
+          distribution: 'temurin'
+          java-version: '17'
+
+      - name: Cache Gradle packages
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.gradle/caches
+            ~/.gradle/wrapper
+          key: ${{ runner.os }}-gradle-${{ hashFiles('package-lock.json') }}
+          restore-keys: |
+            ${{ runner.os }}-gradle-
+
+      - name: Install dependencies & build web app
+        run: |
+          npm ci
+          npm run build
+
+      - name: Initialize Capacitor Android project (if missing)
+        run: |
+          if [ ! -d "android" ]; then
+            npx cap add android
+          fi
+
+      - name: Configure AndroidManifest.xml permissions & cleartext traffic
+        run: |
+          python3 - <<'PY'
+          import re
+          import xml.etree.ElementTree as ET
+          from pathlib import Path
+
+          manifest_path = Path("android/app/src/main/AndroidManifest.xml")
+          content = manifest_path.read_text(encoding="utf-8")
+
+          permissions = [
+              "android.permission.INTERNET",
+              "android.permission.RECORD_AUDIO",
+              "android.permission.MODIFY_AUDIO_SETTINGS",
+          ]
+
+          missing_lines = [
+              f'    <uses-permission android:name="{perm}" />'
+              for perm in permissions
+              if f'android:name="{perm}"' not in content
+          ]
+
+          if missing_lines:
+              block = "\n".join(missing_lines) + "\n"
+              if "<uses-permission" in content:
+                  content = re.sub(
+                      r"([ \t]*<uses-permission\b)",
+                      block + r"\1",
+                      content,
+                      count=1,
+                  )
+              else:
+                  content = content.replace(
+                      "</manifest>",
+                      "\n" + "\n".join(missing_lines) + "\n</manifest>",
+                      1,
+                  )
+
+          def patch_application_tag(match: re.Match[str]) -> str:
+              tag = match.group(0)
+              if "android:usesCleartextTraffic=" in tag:
+                  return re.sub(
+                      r'android:usesCleartextTraffic="(true|false)"',
+                      'android:usesCleartextTraffic="true"',
+                      tag,
+                  )
+              if tag.endswith("/>"):
+                  return tag[:-2] + '\n        android:usesCleartextTraffic="true" />'
+              return tag[:-1] + '\n        android:usesCleartextTraffic="true">'
+
+          content, count = re.subn(
+              r"<application\b[^>]*>",
+              patch_application_tag,
+              content,
+              count=1,
+              flags=re.DOTALL,
+          )
+          if count != 1:
+              raise SystemExit("Failed to locate <application> tag in AndroidManifest.xml")
+
+          manifest_path.write_text(content, encoding="utf-8")
+
+          # Verify the patched manifest is valid XML
+          ET.parse(manifest_path)
+          print("=== Patched AndroidManifest.xml ===")
+          print(content)
+          PY
+
+      - name: Sync Capacitor Android assets & config
+        run: npx cap sync android
+
+      - name: Build Android Debug APK
+        working-directory: android
+        run: |
+          chmod +x gradlew
+          ./gradlew assembleDebug --no-daemon
+
+      - name: Upload Debug APK artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: VoiceStudio-Local-debug-apk
+          path: android/app/build/outputs/apk/debug/app-debug.apk
+          if-no-files-found: error
+          retention-days: 30
+
+      - name: Write build summary
+        run: |
+          APK_PATH="android/app/build/outputs/apk/debug/app-debug.apk"
+          APK_SIZE=$(du -h "$APK_PATH" | cut -f1)
+          {
+            echo "### Android Debug APK 編譯完成"
+            echo ""
+            echo "- **App ID:** \`com.weicalvin.voicestudio\`"
+            echo "- **App Name:** VoiceStudio Local"
+            echo "- **Artifact:** \`VoiceStudio-Local-debug-apk\` (\`app-debug.apk\`, **${APK_SIZE}**)"
+            echo "- **Commit:** \`${GITHUB_SHA::7}\`"
+          } >> "$GITHUB_STEP_SUMMARY"
